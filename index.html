@@ -1,0 +1,236 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>متابعة الإمامة والأذان</title>
+<style>
+:root{--bg:#f4f6f5;--card:#fff;--tx:#1d2b26;--mut:#6b7a74;--pri:#1f6f55;--ok:#d9f2e3;--okt:#14653a;--no:#fde0e0;--not:#a12020;--bd:#dfe6e3}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Tahoma,sans-serif;background:var(--bg);color:var(--tx)}
+header{background:var(--pri);color:#fff;padding:14px 12px;text-align:center;font-size:20px;font-weight:700}
+.wrap{max-width:1100px;margin:auto;padding:10px}
+.bar{display:flex;gap:6px;flex-wrap:wrap;justify-content:center;align-items:center;margin:8px 0}
+button{font:inherit;border:0;border-radius:8px;padding:8px 12px;background:var(--pri);color:#fff;cursor:pointer}
+button.sec{background:#fff;color:var(--pri);border:1px solid var(--pri)}
+button.dng{background:#b33}
+.tabs button{flex:1;background:#fff;color:var(--pri);border:1px solid var(--pri)}
+.tabs button.on{background:var(--pri);color:#fff}
+.week{font-weight:700;min-width:170px;text-align:center}
+.sc{overflow-x:auto;background:var(--card);border-radius:10px;border:1px solid var(--bd)}
+table{border-collapse:collapse;width:100%;min-width:640px}
+th,td{border:1px solid var(--bd);padding:6px;text-align:center;vertical-align:top}
+th{background:#eef3f1;position:sticky;top:0}
+td.day{font-weight:700;background:#f8faf9;white-space:nowrap}
+.cell{display:flex;flex-direction:column;gap:4px;border-radius:8px;padding:4px}
+.cell.ok{background:var(--ok)}.cell.no{background:var(--no)}
+select,textarea{font:inherit;width:100%;padding:5px;border:1px solid var(--bd);border-radius:6px;background:#fff}
+.cell.ok select.st{color:var(--okt);font-weight:700}.cell.no select.st{color:var(--not);font-weight:700}
+.sub{font-size:13px}
+.panel{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:12px;margin:10px 0}
+.panel h3{margin:0 0 8px}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+@media(max-width:600px){.grid2{grid-template-columns:1fr}}
+textarea{min-height:120px}
+.stat{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:8px}
+.stat span{padding:6px 10px;border-radius:8px;background:#eef3f1}
+.stat .g{background:var(--ok);color:var(--okt)}.stat .r{background:var(--no);color:var(--not)}
+#msg{text-align:center;font-size:13px;color:var(--mut);min-height:18px}
+ul{margin:4px 0;padding-inline-start:20px}
+.hide{display:none}
+</style>
+</head>
+<body>
+<header>🕌 متابعة الإمامة والأذان</header>
+<div class="wrap">
+  <div class="bar tabs">
+    <button id="tA" class="on" onclick="setTab('adhan')">جدول الأذان</button>
+    <button id="tI" onclick="setTab('imamah')">جدول الإمامة</button>
+  </div>
+  <div class="bar">
+    <button class="sec" onclick="shift(-1)">▶ الأسبوع السابق</button>
+    <div class="week" id="weekLbl"></div>
+    <button class="sec" onclick="shift(1)">الأسبوع التالي ◀</button>
+  </div>
+  <div class="sc"><table id="tbl"></table></div>
+  <div id="msg"></div>
+  <div class="bar">
+    <button onclick="copyPrev()">نسخ جدول الأسبوع السابق</button>
+    <button class="sec" onclick="resetStates()">إعادة ضبط الحالات</button>
+    <button class="sec" onclick="toggle('names')">الأسماء</button>
+    <button class="sec" onclick="toggle('report')">التقرير الأسبوعي</button>
+  </div>
+
+  <div class="panel hide" id="names">
+    <h3>أسماء الأئمة والمؤذنين (اسم في كل سطر)</h3>
+    <div class="grid2">
+      <div><b>الأئمة</b><textarea id="nI"></textarea></div>
+      <div><b>المؤذنون</b><textarea id="nM"></textarea></div>
+    </div>
+    <div class="bar"><button onclick="saveNames()">حفظ الأسماء</button></div>
+  </div>
+
+  <div class="panel hide" id="report"></div>
+</div>
+
+<script>
+// ===== الإعدادات =====
+const DB = "https://pharmacy-6c091-default-rtdb.europe-west1.firebasedatabase.app/masjed"; // كل بيانات المسجد تحت مسار masjed
+const DAYS = ["السبت","الأحد","الاثنين","الثلاثاء","الأربعاء","الخميس","الجمعة"];
+const P5 = ["الفجر","الظهر","العصر","المغرب","العشاء"];
+const P3 = ["الفجر","المغرب","العشاء"];
+
+let tab = "adhan";
+let weekStart = startOfWeek(new Date());
+let names = {imams:[], muezzins:[]};
+let data = {adhan:{}, imamah:{}};   // بيانات الأسبوع الحالي
+let dirty = false, timer = null;
+
+// ===== أدوات =====
+function startOfWeek(d){
+  d = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+  d.setDate(d.getDate() - ((d.getDay()+1) % 7)); // السبت بداية الأسبوع
+  return d;
+}
+const fmt = d => d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+const key = () => fmt(weekStart);
+const prevKey = () => { const d = new Date(weekStart); d.setDate(d.getDate()-7); return fmt(d); };
+const esc = s => String(s??"").replace(/[&<>"]/g, c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const msg = t => { document.getElementById("msg").textContent = t; };
+const prayers = () => tab==="adhan" ? P5 : P3;
+const pool = () => tab==="adhan" ? names.muezzins : names.imams;
+const arr = v => Array.isArray(v) ? v.filter(Boolean) : (v ? Object.values(v) : []);
+
+// ===== Firebase (REST) =====
+async function api(path, method="GET", body){
+  const r = await fetch(DB+path+".json", {method, body: body===undefined?undefined:JSON.stringify(body)});
+  if(!r.ok) throw new Error(r.status);
+  return r.json();
+}
+async function loadNames(){
+  const n = await api("/names");
+  names = {imams: arr(n&&n.imams), muezzins: arr(n&&n.muezzins)};
+  nI.value = names.imams.join("\n"); nM.value = names.muezzins.join("\n");
+}
+async function loadWeek(){
+  const w = await api("/weeks/"+key());
+  data = {adhan:(w&&w.adhan)||{}, imamah:(w&&w.imamah)||{}};
+}
+function scheduleSave(){
+  dirty = true; msg("جاري الحفظ...");
+  clearTimeout(timer);
+  timer = setTimeout(async()=>{
+    try{ await api("/weeks/"+key(),"PUT",data); dirty=false; msg("تم الحفظ ✓"); }
+    catch(e){ msg("تعذر الحفظ — تأكد من الاتصال وقواعد Firebase"); }
+  }, 600);
+}
+
+// ===== العرض =====
+function cellOf(day,p){ return (data[tab][day]||{})[p] || {}; }
+function render(){
+  tA.classList.toggle("on", tab==="adhan"); tI.classList.toggle("on", tab==="imamah");
+  const e = new Date(weekStart); e.setDate(e.getDate()+6);
+  weekLbl.textContent = "من "+fmt(weekStart)+" إلى "+fmt(e);
+  const ps = prayers(), list = pool();
+  let h = "<tr><th>اليوم</th>"+ps.map(p=>"<th>"+p+"</th>").join("")+"</tr>";
+  DAYS.forEach((d,di)=>{
+    h += "<tr><td class='day'>"+d+"</td>";
+    ps.forEach(p=>{
+      const c = cellOf(di,p);
+      const cls = c.s==="done" ? "ok" : c.s==="no" ? "no" : "";
+      h += "<td><div class='cell "+cls+"'>"
+        + "<select onchange=\"upd("+di+",'"+p+"','n',this.value)\">"+opts(list,c.n,"— الاسم —")+"</select>"
+        + "<select class='st' onchange=\"upd("+di+",'"+p+"','s',this.value)\">"
+          +"<option value=''>—</option>"
+          +"<option value='done'"+(c.s==="done"?" selected":"")+">تم</option>"
+          +"<option value='no'"+(c.s==="no"?" selected":"")+">لم يتم</option></select>"
+        + (c.s==="no" ? "<select class='sub' onchange=\"upd("+di+",'"+p+"','b',this.value)\">"+opts(allNames(),c.b,"— البديل —")+"</select>" : "")
+        + "</div></td>";
+    });
+    h += "</tr>";
+  });
+  tbl.innerHTML = h;
+  if(!report.classList.contains("hide")) renderReport();
+}
+function allNames(){ return [...new Set([...names.imams, ...names.muezzins])]; }
+function opts(list,sel,ph){
+  let l = list.slice(); if(sel && !l.includes(sel)) l.push(sel);
+  return "<option value=''>"+ph+"</option>"+l.map(n=>"<option"+(n===sel?" selected":"")+">"+esc(n)+"</option>").join("");
+}
+function upd(day,p,f,v){
+  data[tab][day] = data[tab][day] || {};
+  data[tab][day][p] = data[tab][day][p] || {};
+  const c = data[tab][day][p];
+  c[f] = v;
+  if(f==="s" && v!=="no") delete c.b;
+  if(!v) delete c[f];
+  scheduleSave(); render();
+}
+
+// ===== الأسبوع =====
+async function goWeek(){
+  msg("جاري التحميل...");
+  try{ await loadWeek(); msg(""); }catch(e){ msg("تعذر التحميل من Firebase"); data={adhan:{},imamah:{}}; }
+  render();
+}
+function shift(n){ weekStart.setDate(weekStart.getDate()+7*n); goWeek(); }
+async function copyPrev(){
+  if(!confirm("نسخ جدول الأسبوع السابق (الأسماء فقط بدون الحالات)؟")) return;
+  try{
+    const w = await api("/weeks/"+prevKey());
+    if(!w){ alert("لا توجد بيانات للأسبوع السابق"); return; }
+    ["adhan","imamah"].forEach(t=>{
+      data[t] = {};
+      Object.entries(w[t]||{}).forEach(([d,ps])=>{
+        data[t][d] = {};
+        Object.entries(ps).forEach(([p,c])=>{ if(c.n) data[t][d][p] = {n:c.n}; });
+      });
+    });
+    scheduleSave(); render();
+  }catch(e){ msg("تعذر النسخ"); }
+}
+function resetStates(){
+  if(!confirm("مسح حالات (تم / لم يتم) والبدلاء لهذا الأسبوع مع إبقاء الأسماء؟")) return;
+  ["adhan","imamah"].forEach(t=>Object.values(data[t]).forEach(ps=>Object.values(ps).forEach(c=>{delete c.s;delete c.b;})));
+  scheduleSave(); render();
+}
+
+// ===== الأسماء =====
+async function saveNames(){
+  const clean = t => [...new Set(t.split("\n").map(x=>x.trim()).filter(Boolean))];
+  names = {imams: clean(nI.value), muezzins: clean(nM.value)};
+  try{ await api("/names","PUT",names); msg("تم حفظ الأسماء ✓"); }catch(e){ msg("تعذر حفظ الأسماء"); }
+  render();
+}
+
+// ===== التقرير =====
+function renderReport(){
+  let h = "<h3>التقرير الأسبوعي — "+fmt(weekStart)+"</h3>";
+  [["adhan","الأذان",P5],["imamah","الإمامة",P3]].forEach(([t,title,ps])=>{
+    let ok=0,no=0,empty=0, bad=[], per={};
+    DAYS.forEach((d,di)=>ps.forEach(p=>{
+      const c = ((data[t][di]||{})[p])||{};
+      if(c.s==="done"){ ok++; if(c.n) per[c.n]=(per[c.n]||0)+1; }
+      else if(c.s==="no"){ no++; bad.push(d+" – "+p+": "+(c.n||"بدون اسم")+(c.b?" ← البديل: "+c.b:" ← بدون بديل")); }
+      else empty++;
+    }));
+    h += "<b>"+title+"</b><div class='stat'><span class='g'>تم: "+ok+"</span><span class='r'>لم يتم: "+no+"</span><span>بدون حالة: "+empty+"</span></div>";
+    if(bad.length) h += "<ul>"+bad.map(x=>"<li>"+esc(x)+"</li>").join("")+"</ul>";
+    const pe = Object.entries(per);
+    if(pe.length) h += "<div style='color:var(--mut);font-size:14px'>الأكثر التزاماً: "+pe.sort((a,b)=>b[1]-a[1]).map(([n,c])=>esc(n)+" ("+c+")").join("، ")+"</div>";
+    h += "<hr style='border:0;border-top:1px solid var(--bd);margin:10px 0'>";
+  });
+  report.innerHTML = h;
+}
+
+// ===== واجهة =====
+function setTab(t){ tab=t; render(); }
+function toggle(id){ const el=document.getElementById(id); el.classList.toggle("hide"); if(id==="report") renderReport(); }
+
+// مزامنة تلقائية بين الأجهزة كل 20 ثانية
+setInterval(async()=>{ if(dirty) return; try{ await loadWeek(); render(); }catch(e){} }, 20000);
+
+(async()=>{ try{ await loadNames(); }catch(e){ msg("تعذر الاتصال بـ Firebase"); } await goWeek(); })();
+</script>
+</body>
+</html>
